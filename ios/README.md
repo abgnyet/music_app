@@ -12,4 +12,12 @@ NOT built or tested yet: this project was written on Windows, and a Mac is neede
 3. Install it with Sideloadly or SideStore using your own Apple ID. A free Apple ID's apps expire after 7 days and need re-signing.
 4. Open the app, type your server address once (hold two fingers on the screen to change it later), sign in, play some songs, lock the screen.
 
+## Start music from Shortcuts (for example when the car connects)
+The app adds a "Play Music" action to Shortcuts. It opens the app and carries on with the last song or queue, or plays Made for you if nothing is queued.
+1. Shortcuts > Automation > + > pick "CarPlay" (Connects) or "Bluetooth" (your car, Is Connected).
+2. Choose "Run Immediately" and turn off "Notify When Run".
+3. Add the action: search "Music" and pick "Play Music".
+Fallback: the link musicapp://play does the same (Shortcuts action "Open URLs").
+Needs iOS 16 or newer.
+
 If the build fails, send the last lines of the log and it can be fixed.

@@ -9,6 +9,10 @@
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSRequiresIPhoneOS</key><true/>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>my.music.app</string>
+    <key>CFBundleURLSchemes</key><array><string>musicapp</string></array>
+  </dict></array>
   <key>UIBackgroundModes</key><array><string>audio</string></array>
   <key>UILaunchScreen</key><dict/>
   <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>

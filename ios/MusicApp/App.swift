@@ -11,6 +11,19 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         w.rootViewController = WebViewController()
         w.makeKeyAndVisible()
         window = w
+        if let u = launchOptions?[.url] as? URL { _ = handle(u) }
+        return true
+    }
+
+    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        handle(url)
+    }
+
+    /// musicapp://play starts the music, same as the Shortcuts action.
+    private func handle(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "musicapp" else { return false }
+        let what = (url.host ?? url.path).trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        if what == "play" || what.isEmpty { AutoPlay.shared.request() }
         return true
     }
 }
@@ -27,6 +40,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
     private var artURL = ""
     private var server: URL = URL(string: "https://example.invalid")!
     private let key = "serverURL"
+    private var pageLoaded = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -50,6 +64,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         view.addGestureRecognizer(hold)
         setupAudioSession()
         setupRemote()
+        AutoPlay.shared.controller = self
         if let saved = UserDefaults.standard.string(forKey: key), let u = URL(string: saved) { server = u; web.load(URLRequest(url: u)) }
         timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] _ in self?.tick() }
         NotificationCenter.default.addObserver(self, selector: #selector(itemEnded), name: .AVPlayerItemDidPlayToEndTime, object: nil)
@@ -79,10 +94,33 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
             guard let u = URL(string: t), u.host != nil else { self.askServer(message: "That address does not look right. Try again."); return }
             UserDefaults.standard.set(t, forKey: self.key)
             self.server = u
+            self.pageLoaded = false
             self.web.load(URLRequest(url: u))
         })
         if UserDefaults.standard.string(forKey: key) != nil { a.addAction(UIAlertAction(title: "Cancel", style: .cancel)) }
         present(a, animated: true)
+    }
+
+    func webView(_ w: WKWebView, didStartProvisionalNavigation n: WKNavigation!) { pageLoaded = false }
+
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        pageLoaded = true
+        runAutoplayIfReady()
+    }
+
+    /// Called when Shortcuts or musicapp://play asks for music. Waits for the page's own
+    /// window.__autoplay (resume last queue, else Made for you); if the page never defines it,
+    /// presses play on whatever is loaded.
+    func runAutoplayIfReady() {
+        guard pageLoaded, AutoPlay.shared.take() else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        js("""
+        (function(){var n=0;(function go(){
+          if(typeof window.__autoplay==='function'){try{window.__autoplay();}catch(e){}return;}
+          if(++n>=40){if(window.__nat){window.__nat.action('play');}return;}
+          setTimeout(go,250);
+        })();})();
+        """)
     }
 
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
