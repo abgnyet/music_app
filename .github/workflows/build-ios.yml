@@ -1,0 +1,27 @@
+name: Build iPhone app (unsigned .ipa)
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build (no signing)
+        working-directory: ios
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -project MusicApp.xcodeproj -scheme MusicApp -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -n 40
+      - name: Package .ipa
+        working-directory: ios
+        run: |
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/MusicApp.app Payload/
+          zip -qr Music.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Music-ipa
+          path: ios/Music.ipa

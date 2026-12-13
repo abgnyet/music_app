@@ -1,0 +1,231 @@
+import UIKit
+import WebKit
+import AVFoundation
+import MediaPlayer
+
+@main
+class AppDelegate: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let w = UIWindow(frame: UIScreen.main.bounds)
+        w.rootViewController = WebViewController()
+        w.makeKeyAndVisible()
+        window = w
+        return true
+    }
+}
+
+final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate {
+    private var web: WKWebView!
+    private let player = AVPlayer()
+    private var timeObs: Any?
+    private var itemObs: NSKeyValueObservation?
+    private var waitObs: NSKeyValueObservation?
+    private var wantPlay = false
+    private var metaTitle = "", metaArtist = "", metaAlbum = ""
+    private var artwork: MPMediaItemArtwork?
+    private var artURL = ""
+    private var server: URL = URL(string: "https://example.invalid")!
+    private let key = "serverURL"
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 10/255, green: 10/255, blue: 15/255, alpha: 1)
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.websiteDataStore = .default()
+        if let path = Bundle.main.path(forResource: "shim", ofType: "js"), let js = try? String(contentsOfFile: path) {
+            cfg.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        cfg.userContentController.add(self, name: "native")
+        web = WKWebView(frame: view.bounds, configuration: cfg)
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        web.isOpaque = false
+        web.backgroundColor = view.backgroundColor
+        web.navigationDelegate = self
+        view.addSubview(web)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(holdTwo(_:)))
+        hold.numberOfTouchesRequired = 2; hold.minimumPressDuration = 1.2; hold.cancelsTouchesInView = false
+        view.addGestureRecognizer(hold)
+        setupAudioSession()
+        setupRemote()
+        if let saved = UserDefaults.standard.string(forKey: key), let u = URL(string: saved) { server = u; web.load(URLRequest(url: u)) }
+        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] _ in self?.tick() }
+        NotificationCenter.default.addObserver(self, selector: #selector(itemEnded), name: .AVPlayerItemDidPlayToEndTime, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if UserDefaults.standard.string(forKey: key) == nil { askServer(message: "Enter your server address, for example https://name.ts.net") }
+    }
+
+    @objc private func holdTwo(_ g: UILongPressGestureRecognizer) {
+        if g.state == .began { askServer(message: "Change server address") }
+    }
+
+    private func askServer(message: String) {
+        guard presentedViewController == nil else { return }
+        let a = UIAlertController(title: "Server", message: message + "\n(To change it later, hold two fingers on the screen.)", preferredStyle: .alert)
+        a.addTextField { f in
+            f.placeholder = "https://..."; f.keyboardType = .URL; f.autocapitalizationType = .none; f.autocorrectionType = .no
+            f.text = UserDefaults.standard.string(forKey: self.key)
+        }
+        a.addAction(UIAlertAction(title: "Save", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            var t = (a.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !t.contains("://") { t = "https://" + t }
+            guard let u = URL(string: t), u.host != nil else { self.askServer(message: "That address does not look right. Try again."); return }
+            UserDefaults.standard.set(t, forKey: self.key)
+            self.server = u
+            self.web.load(URLRequest(url: u))
+        })
+        if UserDefaults.standard.string(forKey: key) != nil { a.addAction(UIAlertAction(title: "Cancel", style: .cancel)) }
+        present(a, animated: true)
+    }
+
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
+        askServer(message: "Could not open the server. Check the address or your connection.")
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    // MARK: audio session
+    private func setupAudioSession() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    @objc private func interrupted(_ n: Notification) {
+        guard let v = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let t = AVAudioSession.InterruptionType(rawValue: v) else { return }
+        if t == .ended, wantPlay { try? AVAudioSession.sharedInstance().setActive(true); player.play() }
+    }
+
+    // MARK: bridge from the page
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let m = message.body as? [String: Any], let cmd = m["cmd"] as? String else { return }
+        switch cmd {
+        case "load":
+            let u = (m["url"] as? String) ?? ""
+            load(u)
+        case "play":
+            wantPlay = true; try? AVAudioSession.sharedInstance().setActive(true); player.play(); updateNowPlaying()
+        case "pause":
+            wantPlay = false; player.pause(); updateNowPlaying()
+        case "stop":
+            wantPlay = false; player.pause(); player.replaceCurrentItem(with: nil)
+        case "seek":
+            let t = (m["t"] as? Double) ?? 0
+            player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        case "volume":
+            player.volume = Float((m["v"] as? Double) ?? 1)
+        case "rate":
+            let r = Float((m["v"] as? Double) ?? 1)
+            if wantPlay { player.rate = r }
+        case "meta":
+            metaTitle = (m["title"] as? String) ?? ""
+            metaArtist = (m["artist"] as? String) ?? ""
+            metaAlbum = (m["album"] as? String) ?? ""
+            loadArtwork((m["art"] as? String) ?? "")
+            updateNowPlaying()
+        default: break
+        }
+    }
+
+    private func load(_ s: String) {
+        itemObs = nil; waitObs = nil
+        guard !s.isEmpty, let url = URL(string: s) else { player.replaceCurrentItem(with: nil); return }
+        wantPlay = false
+        // AVPlayer does not share the web view's cookies, so pass the session cookie along.
+        web.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let opts: [String: Any] = [AVURLAssetHTTPCookiesKey: cookies.filter { url.host == $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) || (url.host ?? "").hasSuffix($0.domain) }]
+                let asset = AVURLAsset(url: url, options: opts)
+                let item = AVPlayerItem(asset: asset)
+                item.preferredForwardBufferDuration = 0
+                self.itemObs = item.observe(\.status, options: [.new]) { [weak self] it, _ in
+                    DispatchQueue.main.async {
+                        guard let self = self else { return }
+                        if it.status == .readyToPlay {
+                            let d = it.duration.seconds
+                            self.js("__nat.meta(\(d.isFinite ? d : 0))")
+                            self.updateNowPlaying()
+                        } else if it.status == .failed { self.js("__nat.error()") }
+                    }
+                }
+                self.waitObs = self.player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
+                    DispatchQueue.main.async {
+                        guard let self = self else { return }
+                        switch p.timeControlStatus {
+                        case .playing: self.js("__nat.playing()")
+                        case .waitingToPlayAtSpecifiedRate: if self.wantPlay { self.js("__nat.waiting()") }
+                        default: break
+                        }
+                    }
+                }
+                self.player.replaceCurrentItem(with: item)
+            }
+        }
+    }
+
+    private func tick() {
+        guard let item = player.currentItem else { return }
+        let t = player.currentTime().seconds
+        let d = item.duration.seconds
+        let playing = player.timeControlStatus != .paused
+        js("__nat.tick(\(t.isFinite ? t : 0),\(d.isFinite ? d : 0),\(playing))")
+        updateNowPlaying()
+    }
+
+    @objc private func itemEnded(_ n: Notification) {
+        guard (n.object as? AVPlayerItem) === player.currentItem else { return }
+        js("__nat.ended()")
+    }
+
+    private func js(_ s: String) { web.evaluateJavaScript(s, completionHandler: nil) }
+
+    // MARK: lock screen
+    private func setupRemote() {
+        let c = MPRemoteCommandCenter.shared()
+        c.playCommand.addTarget { [weak self] _ in self?.js("__nat.action('play')"); return .success }
+        c.pauseCommand.addTarget { [weak self] _ in self?.js("__nat.action('pause')"); return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.js(self.player.timeControlStatus == .paused ? "__nat.action('play')" : "__nat.action('pause')"); return .success }
+        c.nextTrackCommand.addTarget { [weak self] _ in self?.js("__nat.action('nexttrack')"); return .success }
+        c.previousTrackCommand.addTarget { [weak self] _ in self?.js("__nat.action('previoustrack')"); return .success }
+        c.changePlaybackPositionCommand.addTarget { [weak self] e in
+            guard let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            self?.js("__nat.action('seekto',\(e.positionTime))"); return .success }
+    }
+
+    private func updateNowPlaying() {
+        guard player.currentItem != nil else { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; return }
+        var i: [String: Any] = [
+            MPMediaItemPropertyTitle: metaTitle, MPMediaItemPropertyArtist: metaArtist, MPMediaItemPropertyAlbumTitle: metaAlbum,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0,
+            MPNowPlayingInfoPropertyPlaybackRate: player.timeControlStatus == .paused ? 0.0 : 1.0,
+        ]
+        if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { i[MPMediaItemPropertyPlaybackDuration] = d }
+        if let a = artwork { i[MPMediaItemPropertyArtwork] = a }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = i
+    }
+
+    private func loadArtwork(_ s: String) {
+        if s == artURL { return }
+        artURL = s; artwork = nil
+        guard !s.isEmpty, let u = URL(string: s, relativeTo: server)?.absoluteURL else { return }
+        URLSession.shared.dataTask(with: u) { [weak self] data, _, _ in
+            guard let self = self, let data = data, let img = UIImage(data: data), self.artURL == s else { return }
+            DispatchQueue.main.async { self.artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }; self.updateNowPlaying() }
+        }.resume()
+    }
+
+    // keep navigation inside the server; open anything else in Safari
+    func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let u = a.request.url, a.navigationType == .linkActivated, u.host != server.host { UIApplication.shared.open(u); decisionHandler(.cancel); return }
+        decisionHandler(.allow)
+    }
+}

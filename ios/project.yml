@@ -1,0 +1,21 @@
+name: MusicApp
+options:
+  bundleIdPrefix: my.music
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+targets:
+  MusicApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: MusicApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: my.music.app
+        INFOPLIST_FILE: MusicApp/Info.plist
