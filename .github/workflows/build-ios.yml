@@ -20,6 +20,8 @@ jobs:
         working-directory: ios
         run: |
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/MusicApp.app Payload/
+          ls -la Payload/MusicApp.app
+          test -f Payload/MusicApp.app/shim.js
           zip -qr Music.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
