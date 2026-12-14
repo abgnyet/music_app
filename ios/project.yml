@@ -19,3 +19,4 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: my.music.app
         INFOPLIST_FILE: MusicApp/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
