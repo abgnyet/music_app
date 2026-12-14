@@ -35,6 +35,12 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
     private var itemObs: NSKeyValueObservation?
     private var waitObs: NSKeyValueObservation?
     private var wantPlay = false
+    /// True while a new song is being prepared (cookies + new AVPlayerItem). The old item may be
+    /// sitting at its end, so "play" must not restart it, and ticks must not tell the page it paused.
+    private var loading = false
+    private var loadGen = 0
+    private var pendingSeek: Double?
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
     private var metaTitle = "", metaArtist = "", metaAlbum = ""
     private var artwork: MPMediaItemArtwork?
     private var artURL = ""
@@ -47,6 +53,11 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         view.backgroundColor = UIColor(red: 10/255, green: 10/255, blue: 15/255, alpha: 1)
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
+        // Keep the page's JavaScript running while the screen is locked, so it can pick and send
+        // the next song when one ends. Without this iOS suspends the web content in the background.
+        if cfg.responds(to: Selector(("_setAlwaysRunsAtForegroundPriority:"))) {
+            cfg.setValue(true, forKey: "alwaysRunsAtForegroundPriority")
+        }
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.websiteDataStore = .default()
         if let path = Bundle.main.path(forResource: "shim", ofType: "js"), let js = try? String(contentsOfFile: path) {
@@ -149,13 +160,17 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
             let u = (m["url"] as? String) ?? ""
             load(u)
         case "play":
-            wantPlay = true; try? AVAudioSession.sharedInstance().setActive(true); player.play(); updateNowPlaying()
+            wantPlay = true; try? AVAudioSession.sharedInstance().setActive(true)
+            if !loading { player.play() }   // while loading, the new item starts itself once ready
+            updateNowPlaying()
         case "pause":
             wantPlay = false; player.pause(); updateNowPlaying()
         case "stop":
-            wantPlay = false; player.pause(); player.replaceCurrentItem(with: nil)
+            wantPlay = false; loading = false; loadGen += 1; pendingSeek = nil
+            player.pause(); player.replaceCurrentItem(with: nil); endBgTask()
         case "seek":
             let t = (m["t"] as? Double) ?? 0
+            if loading { pendingSeek = t; break }
             player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         case "volume":
             player.volume = Float((m["v"] as? Double) ?? 1)
@@ -174,12 +189,15 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
 
     private func load(_ s: String) {
         itemObs = nil; waitObs = nil
-        guard !s.isEmpty, let url = URL(string: s) else { player.replaceCurrentItem(with: nil); return }
+        guard !s.isEmpty, let url = URL(string: s) else { loading = false; player.replaceCurrentItem(with: nil); return }
         wantPlay = false
+        loading = true; pendingSeek = nil
+        loadGen += 1
+        let gen = loadGen
         // AVPlayer does not share the web view's cookies, so pass the session cookie along.
         web.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, gen == self.loadGen else { return }
                 let opts: [String: Any] = [AVURLAssetHTTPCookiesKey: cookies.filter { url.host == $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) || (url.host ?? "").hasSuffix($0.domain) }]
                 let asset = AVURLAsset(url: url, options: opts)
                 let item = AVPlayerItem(asset: asset)
@@ -198,19 +216,23 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
                     DispatchQueue.main.async {
                         guard let self = self else { return }
                         switch p.timeControlStatus {
-                        case .playing: self.js("__nat.playing()")
+                        case .playing: self.js("__nat.playing()"); self.endBgTask()
                         case .waitingToPlayAtSpecifiedRate: if self.wantPlay { self.js("__nat.waiting()") }
                         default: break
                         }
                     }
                 }
                 self.player.replaceCurrentItem(with: item)
+                self.loading = false
+                if let t = self.pendingSeek, t > 0 { self.player.seek(to: CMTime(seconds: t, preferredTimescale: 600)) }
+                self.pendingSeek = nil
+                if self.wantPlay { self.player.play() }
             }
         }
     }
 
     private func tick() {
-        guard let item = player.currentItem else { return }
+        guard !loading, let item = player.currentItem else { return }
         let t = player.currentTime().seconds
         let d = item.duration.seconds
         let playing = player.timeControlStatus != .paused
@@ -219,8 +241,15 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
     }
 
     @objc private func itemEnded(_ n: Notification) {
-        guard (n.object as? AVPlayerItem) === player.currentItem else { return }
+        guard !loading, (n.object as? AVPlayerItem) === player.currentItem else { return }
+        // Give the page time to choose and send the next song, even with the screen locked.
+        endBgTask()
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "next-song") { [weak self] in self?.endBgTask() }
         js("__nat.ended()")
+    }
+
+    private func endBgTask() {
+        if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid }
     }
 
     private func js(_ s: String) { web.evaluateJavaScript(s, completionHandler: nil) }
