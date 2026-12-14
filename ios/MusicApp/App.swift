@@ -63,6 +63,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         hold.numberOfTouchesRequired = 2; hold.minimumPressDuration = 1.2; hold.cancelsTouchesInView = false
         view.addGestureRecognizer(hold)
         setupAudioSession()
+        UIApplication.shared.beginReceivingRemoteControlEvents()
         setupRemote()
         AutoPlay.shared.controller = self
         if let saved = UserDefaults.standard.string(forKey: key), let u = URL(string: saved) { server = u; web.load(URLRequest(url: u)) }
@@ -245,6 +246,8 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
             MPMediaItemPropertyTitle: metaTitle, MPMediaItemPropertyArtist: metaArtist, MPMediaItemPropertyAlbumTitle: metaAlbum,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0,
             MPNowPlayingInfoPropertyPlaybackRate: player.timeControlStatus == .paused ? 0.0 : 1.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
         if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { i[MPMediaItemPropertyPlaybackDuration] = d }
         if let a = artwork { i[MPMediaItemPropertyArtwork] = a }

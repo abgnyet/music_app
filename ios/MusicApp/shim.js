@@ -42,13 +42,24 @@
     action(a, t) { const h = window.__actions && window.__actions[a]; if (h) h(t != null ? { seekTime: t } : {}); },
   };
 
-  // Media session -> lock-screen info and buttons
+  // Media session -> lock-screen info and buttons.
+  // The page's media session is kept away from WebKit completely, so only the app
+  // (AVPlayer + MPNowPlayingInfoCenter) owns Now Playing. If WebKit also claims it,
+  // tapping the lock-screen or Dynamic Island player does not open the app.
   window.__actions = {};
-  const ms = navigator.mediaSession;
-  if (ms) {
-    const orig = ms.setActionHandler.bind(ms);
-    ms.setActionHandler = function (a, f) { window.__actions[a] = f; try { orig(a, f); } catch (e) {} };
-    const NativeMD = window.MediaMetadata;
-    window.MediaMetadata = function (d) { try { post({ cmd: "meta", title: d.title || "", artist: d.artist || "", album: d.album || "", art: (d.artwork && d.artwork[0] && d.artwork[0].src) || "" }); } catch (e) {} return new NativeMD(d); };
-  }
+  const sendMeta = (d) => { try { post({ cmd: "meta", title: (d && d.title) || "", artist: (d && d.artist) || "", album: (d && d.album) || "", art: (d && d.artwork && d.artwork[0] && d.artwork[0].src) || "" }); } catch (e) {} };
+  window.MediaMetadata = function (d) { d = d || {}; this.title = d.title || ""; this.artist = d.artist || ""; this.album = d.album || ""; this.artwork = d.artwork || []; };
+  let md = null, pstate = "none";
+  const fakeMS = {
+    get metadata() { return md; },
+    set metadata(v) { md = v || null; sendMeta(md); },
+    get playbackState() { return pstate; },
+    set playbackState(v) { pstate = String(v); },
+    setActionHandler(a, f) { window.__actions[a] = f; },
+    setPositionState() {},
+    setMicrophoneActive() {},
+    setCameraActive() {},
+  };
+  try { Object.defineProperty(Navigator.prototype, "mediaSession", { configurable: true, get() { return fakeMS; } }); }
+  catch (e) { try { Object.defineProperty(navigator, "mediaSession", { configurable: true, get() { return fakeMS; } }); } catch (e2) {} }
 })();
