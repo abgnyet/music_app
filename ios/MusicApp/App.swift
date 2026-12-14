@@ -5,26 +5,39 @@ import MediaPlayer
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        let w = UIWindow(frame: UIScreen.main.bounds)
-        w.rootViewController = WebViewController()
-        w.makeKeyAndVisible()
-        window = w
-        if let u = launchOptions?[.url] as? URL { _ = handle(u) }
-        return true
+        true
     }
 
-    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        handle(url)
+    func application(_ application: UIApplication, configurationForConnecting s: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let c = UISceneConfiguration(name: "Default", sessionRole: s.role)
+        c.delegateClass = SceneDelegate.self
+        return c
     }
 
     /// musicapp://play starts the music, same as the Shortcuts action.
-    private func handle(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "musicapp" else { return false }
+    static func handle(_ url: URL) {
+        guard url.scheme?.lowercased() == "musicapp" else { return }
         let what = (url.host ?? url.path).trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         if what == "play" || what.isEmpty { AutoPlay.shared.request() }
-        return true
+    }
+}
+
+/// The app runs as a scene (the current iOS way). Older non-scene apps may not be opened
+/// by iOS from the lock-screen or Dynamic Island player.
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let ws = scene as? UIWindowScene else { return }
+        let w = UIWindow(windowScene: ws)
+        w.rootViewController = WebViewController()
+        w.makeKeyAndVisible()
+        window = w
+        for c in options.urlContexts { AppDelegate.handle(c.url) }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        for c in contexts { AppDelegate.handle(c.url) }
     }
 }
 
@@ -94,7 +107,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
 
     private func askServer(message: String) {
         guard presentedViewController == nil else { return }
-        let a = UIAlertController(title: "Server", message: message + "\n(To change it later, hold two fingers on the screen.)", preferredStyle: .alert)
+        let a = UIAlertController(title: "Server", message: message + "\n(To change it later, hold two fingers on the screen.)\nApp ID: " + (Bundle.main.bundleIdentifier ?? "?"), preferredStyle: .alert)
         a.addTextField { f in
             f.placeholder = "https://..."; f.keyboardType = .URL; f.autocapitalizationType = .none; f.autocorrectionType = .no
             f.text = UserDefaults.standard.string(forKey: self.key)
