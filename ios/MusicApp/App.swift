@@ -107,7 +107,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
 
     private func askServer(message: String) {
         guard presentedViewController == nil else { return }
-        let a = UIAlertController(title: "Server", message: message + "\n(To change it later, hold two fingers on the screen.)\nApp ID: " + (Bundle.main.bundleIdentifier ?? "?"), preferredStyle: .alert)
+        let a = UIAlertController(title: "Server", message: message + "\n(To change it later, hold two fingers on the screen.)\n" + Self.diagnostics(), preferredStyle: .alert)
         a.addTextField { f in
             f.placeholder = "https://..."; f.keyboardType = .URL; f.autocapitalizationType = .none; f.autocorrectionType = .no
             f.text = UserDefaults.standard.string(forKey: self.key)
@@ -124,6 +124,26 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         })
         if UserDefaults.standard.string(forKey: key) != nil { a.addAction(UIAlertAction(title: "Cancel", style: .cancel)) }
         present(a, animated: true)
+    }
+
+    /// Facts that show how the signing app installed this app, for checking why the
+    /// lock-screen player cannot open it: the app's ID, the ID the signing profile allows,
+    /// and the audio session settings.
+    static func diagnostics() -> String {
+        var profileID = "none"
+        if let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let text = String(data: data, encoding: .isoLatin1),
+           let start = text.range(of: "<?xml"), let end = text.range(of: "</plist>"),
+           let pd = String(text[start.lowerBound..<end.upperBound]).data(using: .isoLatin1),
+           let pl = try? PropertyListSerialization.propertyList(from: pd, format: nil) as? [String: Any],
+           let ent = pl["Entitlements"] as? [String: Any] {
+            profileID = (ent["application-identifier"] as? String) ?? "?"
+        }
+        let s = AVAudioSession.sharedInstance()
+        let mix = s.categoryOptions.contains(.mixWithOthers) ? "mix" : "solo"
+        let cat = s.category.rawValue.replacingOccurrences(of: "AVAudioSessionCategory", with: "")
+        return "App ID: \(Bundle.main.bundleIdentifier ?? "?")\nProfile: \(profileID)\nAudio: \(cat) \(mix)"
     }
 
     func webView(_ w: WKWebView, didStartProvisionalNavigation n: WKNavigation!) { pageLoaded = false }
