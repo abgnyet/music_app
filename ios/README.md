@@ -21,3 +21,7 @@ Fallback: the link musicapp://play does the same (Shortcuts action "Open URLs").
 Needs iOS 16 or newer.
 
 If the build fails, send the last lines of the log and it can be fixed.
+
+## App ID (bundle ID)
+
+The bundle ID in `ios/project.yml` is `io.citrine3903.ximenia5816`, the app ID of the FlareStore shared signing profile. It must match that profile, or tapping the player on the lock screen or Dynamic Island will not open the app. Hold two fingers on the app screen to see both: "App ID" and "Profile" (after the team prefix) should be the same. If FlareStore's certificate changes, update the bundle ID to the new profile's app ID and rebuild.
