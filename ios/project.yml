@@ -17,6 +17,6 @@ targets:
       - path: MusicApp
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: my.music.app
+        PRODUCT_BUNDLE_IDENTIFIER: io.citrine3903.ximenia5816
         INFOPLIST_FILE: MusicApp/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
